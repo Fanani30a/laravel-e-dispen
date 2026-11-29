@@ -1,0 +1,60 @@
+# Official Vercel Container Image runtime for Laravel 13 + PostgreSQL
+FROM php:8.3-apache
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libpq-dev \
+    unzip \
+    git \
+    && docker-php-ext-install pdo_pgsql pgsql opcache \
+    && a2enmod rewrite headers \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
+
+ENV APACHE_DOCUMENT_ROOT=/var/www/html/public \
+    APP_ENV=production \
+    APP_DEBUG=false \
+    APP_LOCALE=id \
+    APP_FALLBACK_LOCALE=id \
+    APP_FAKER_LOCALE=id_ID \
+    DB_CONNECTION=pgsql \
+    DB_SSLMODE=require \
+    SESSION_DRIVER=database \
+    CACHE_STORE=database \
+    QUEUE_CONNECTION=database \
+    LOG_CHANNEL=stderr \
+    LARAVEL_STORAGE_PATH=/tmp/storage \
+    VIEW_COMPILED_PATH=/tmp/storage/framework/views \
+    APP_PACKAGES_CACHE=/tmp/bootstrap-cache/packages.php \
+    APP_SERVICES_CACHE=/tmp/bootstrap-cache/services.php \
+    APP_CONFIG_CACHE=/tmp/bootstrap-cache/config.php \
+    APP_ROUTES_CACHE=/tmp/bootstrap-cache/routes-v7.php \
+    APP_EVENTS_CACHE=/tmp/bootstrap-cache/events.php
+
+RUN sed -ri -e 's!/var/www/html!${APACHE_DOCUMENT_ROOT}!g' /etc/apache2/sites-available/*.conf \
+    && sed -ri -e 's!/var/www/!${APACHE_DOCUMENT_ROOT}!g' /etc/apache2/apache2.conf /etc/apache2/conf-available/*.conf \
+    && sed -ri -e 's/AllowOverride None/AllowOverride All/g' /etc/apache2/apache2.conf \
+    && sed -ri -e '/^[[:space:]]*Alias[[:space:]]+\/icons\//s/^/#/' /etc/apache2/mods-available/alias.conf \
+    && printf "ServerName localhost\n" > /etc/apache2/conf-available/servername.conf \
+    && a2enconf servername \
+    && printf "variables_order = \"EGPCS\"\nupload_max_filesize = 8M\npost_max_size = 10M\n" > /usr/local/etc/php/conf.d/edispen.ini
+
+WORKDIR /var/www/html
+
+COPY composer.json composer.lock ./
+RUN composer install --no-dev --prefer-dist --no-interaction --optimize-autoloader --no-scripts
+
+COPY . .
+RUN rm -f /var/www/html/bootstrap/cache/*.php \
+    && mkdir -p /tmp/bootstrap-cache /tmp/storage/app/private /tmp/storage/app/public /tmp/storage/framework/cache/data /tmp/storage/framework/sessions /tmp/storage/framework/views /tmp/storage/logs \
+    && composer dump-autoload --optimize \
+    && CACHE_STORE=array php artisan package:discover --ansi \
+    && mkdir -p /var/www/html/bootstrap/cache \
+    && chown -R www-data:www-data /var/www/html/bootstrap/cache \
+    && ln -sfn /tmp/storage/app/public /var/www/html/public/storage \
+    && sed -i 's/\r$//' /var/www/html/docker/vercel-entrypoint.sh \
+    && chmod +x /var/www/html/docker/vercel-entrypoint.sh
+
+EXPOSE 80
+
+ENTRYPOINT ["/var/www/html/docker/vercel-entrypoint.sh"]
